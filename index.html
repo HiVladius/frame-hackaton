@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Islas Flotantes - Mundo 3D</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            background: rgba(0,0,0,0.7);
+            padding: 15px;
+            border-radius: 10px;
+            font-size: 14px;
+        }
+        #collision-warning {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: red;
+            background: rgba(255,255,255,0.9);
+            padding: 20px;
+            border-radius: 10px;
+            font-size: 18px;
+            display: none;
+            z-index: 1000;
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        🏝️ <strong>Mundo de Islas Flotantes</strong><br>
+        🖱️ Mouse: Rotar vista<br>
+        ⌨️ WASD: Mover<br>
+        🔼🔽 Shift/Espacio: Subir/Bajar<br>
+        🌉 Solo puedes caminar por puentes<br>
+        🚫 ¡No caigas al vacío!
+    </div>
+    
+    <div id="collision-warning">
+        🚫 ¡No puedes caminar sobre el vacío!<br>
+        Regresa al puente o isla más cercana
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <script>
+        // Configuración de la escena
+        const scene = new THREE.Scene();
+        
+        // Gradiente de cielo rosado-azul como en las imágenes
+        const skyColor = new THREE.Color(0xE6B3D4); // Rosa suave
+        scene.background = skyColor;
+        scene.fog = new THREE.Fog(skyColor, 50, 200);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+        
+        // Controles de órbita
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        
+        // Sistema de colisiones MEJORADO
+        const walkableAreas = [];
+        let lastValidPosition = new THREE.Vector3(0, 2, 0);
+        let warningTimeout = null;
+        
+        // Sistema de teclas
+        const keys = {
+            w: false, a: false, s: false, d: false,
+            shift: false, space: false
+        };
+        
+        const moveSpeed = 0.25; // Velocidad aumentada
+        
+        // Event listeners para teclas
+        window.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            if (key === 'w') keys.w = true;
+            if (key === 'a') keys.a = true;
+            if (key === 's') keys.s = true;
+            if (key === 'd') keys.d = true;
+            if (e.key === 'Shift') keys.shift = true;
+            if (e.key === ' ') {
+                keys.space = true;
+                e.preventDefault();
+            }
+        });
+        
+        window.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (key === 'w') keys.w = false;
+            if (key === 'a') keys.a = false;
+            if (key === 's') keys.s = false;
+            if (key === 'd') keys.d = false;
+            if (e.key === 'Shift') keys.shift = false;
+            if (e.key === ' ') keys.space = false;
+        });
+        
+        // Función MEJORADA para verificar colisiones
+        function isOnWalkableArea(position) {
+            // Si está muy alto, permitir movimiento libre (modo vuelo)
+            if (position.y > 8) {
+                return true;
+            }
+            
+            // Verificar proximidad a áreas caminables con tolerancia
+            for (let area of walkableAreas) {
+                const distance2D = Math.sqrt(
+                    Math.pow(position.x - area.position.x, 2) + 
+                    Math.pow(position.z - area.position.z, 2)
+                );
+                
+                // Radio más generoso para permitir mejor movimiento
+                if (distance2D <= area.radius + 1) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        
+        // Función para mostrar advertencia (mejorada)
+        function showCollisionWarning() {
+            const warning = document.getElementById('collision-warning');
+            warning.style.display = 'block';
+            
+            // Limpiar timeout anterior
+            if (warningTimeout) {
+                clearTimeout(warningTimeout);
+            }
+            
+            // Nuevo timeout
+            warningTimeout = setTimeout(() => {
+                warning.style.display = 'none';
+            }, 1500);
+        }
+        
+        // Función MEJORADA para actualizar posición de cámara
+        function updateCameraPosition() {
+            const direction = new THREE.Vector3();
+            camera.getWorldDirection(direction);
+            direction.y = 0;
+            direction.normalize();
+            
+            const right = new THREE.Vector3();
+            right.crossVectors(direction, camera.up).normalize();
+            
+            const newPosition = camera.position.clone();
+            const targetOffset = new THREE.Vector3();
+            
+            // Calcular nueva posición
+            if (keys.w) {
+                const moveVector = direction.clone().multiplyScalar(moveSpeed);
+                newPosition.add(moveVector);
+                targetOffset.add(moveVector);
+            }
+            if (keys.s) {
+                const moveVector = direction.clone().multiplyScalar(moveSpeed);
+                newPosition.sub(moveVector);
+                targetOffset.sub(moveVector);
+            }
+            if (keys.a) {
+                const moveVector = right.clone().multiplyScalar(moveSpeed);
+                newPosition.sub(moveVector);
+                targetOffset.sub(moveVector);
+            }
+            if (keys.d) {
+                const moveVector = right.clone().multiplyScalar(moveSpeed);
+                newPosition.add(moveVector);
+                targetOffset.add(moveVector);
+            }
+            if (keys.shift) {
+                newPosition.y -= moveSpeed;
+                targetOffset.y -= moveSpeed;
+            }
+            if (keys.space) {
+                newPosition.y += moveSpeed;
+                targetOffset.y += moveSpeed;
+            }
+            
+            // Verificar si la nueva posición es válida
+            if (isOnWalkableArea(newPosition)) {
+                camera.position.copy(newPosition);
+                controls.target.add(targetOffset);
+                lastValidPosition.copy(newPosition);
+            } else {
+                // Solo mostrar advertencia si está intentando salir de área válida
+                if (camera.position.y < 8) {
+                    showCollisionWarning();
+                }
+                // No forzar vuelta a posición anterior, solo bloquear movimiento
+            }
+        }
+        
+        // Iluminación suave como en las imágenes
+        const ambientLight = new THREE.AmbientLight(0xF4E4E0, 0.8);
+        scene.add(ambientLight);
+        
+        const directionalLight = new THREE.DirectionalLight(0xFFE4B5, 0.6);
+        directionalLight.position.set(10, 20, 10);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        scene.add(directionalLight);
+        
+        // ISLA 1: Estadio (imagen 1)
+        function createStadiumIsland() {
+            const group = new THREE.Group();
+            
+            // Base de la isla
+            const baseGeometry = new THREE.CylinderGeometry(15, 10, 4, 16); // Más grande
+            const baseMaterial = new THREE.MeshLambertMaterial({ color: 0xD2B48C });
+            const base = new THREE.Mesh(baseGeometry, baseMaterial);
+            base.position.y = -2;
+            base.receiveShadow = true;
+            group.add(base);
+            
+            // Superficie de césped
+            const grassGeometry = new THREE.CircleGeometry(15, 32); // Más grande
+            const grassMaterial = new THREE.MeshLambertMaterial({ color: 0x7CB342 });
+            const grass = new THREE.Mesh(grassGeometry, grassMaterial);
+            grass.rotation.x = -Math.PI / 2;
+            grass.receiveShadow = true;
+            group.add(grass);
+            
+            // Estadio circular
+            const stadiumGeometry = new THREE.RingGeometry(6, 12, 16);
+            const stadiumMaterial = new THREE.MeshLambertMaterial({ color: 0x8D6E63 });
+            const stadium = new THREE.Mesh(stadiumGeometry, stadiumMaterial);
+            stadium.rotation.x = -Math.PI / 2;
+            stadium.position.y = 0.1;
+            group.add(stadium);
+            
+            // Torres del estadio
+            for (let i = 0; i < 8; i++) {
+                const angle = (i / 8) * Math.PI * 2;
+                const x = Math.cos(angle) * 10;
+                const z = Math.sin(angle) * 10;
+                
+                const towerGeometry = new THREE.BoxGeometry(1.5, 4, 1.5);
+                const towerMaterial = new THREE.MeshLambertMaterial({ color: 0x795548 });
+                const tower = new THREE.Mesh(towerGeometry, towerMaterial);
+                tower.position.set(x, 2, z);
+                tower.castShadow = true;
+                group.add(tower);
+            }
+            
+            // Campo central
+            const fieldGeometry = new THREE.CircleGeometry(5, 16);
+            const fieldMaterial = new THREE.MeshLambertMaterial({ color: 0x4CAF50 });
+            const field = new THREE.Mesh(fieldGeometry, fieldMaterial);
+            field.rotation.x = -Math.PI / 2;
+            field.position.y = 0.2;
+            group.add(field);
+            
+            group.position.set(0, 0, 0);
+            scene.add(group);
+            
+            // Agregar área caminable MÁS GRANDE
+            walkableAreas.push({ position: new THREE.Vector3(0, 0, 0), radius: 16 });
+        }
+        
+        // ISLA 2: Parque con tablón de anuncios (imagen 2)
+        function createParkIsland() {
+            const group = new THREE.Group();
+            
+            // Base de la isla
+            const baseGeometry = new THREE.CylinderGeometry(12, 8, 4, 16); // Más grande
+            const baseMaterial = new THREE.MeshLambertMaterial({ color: 0xD2B48C });
+            const base = new THREE.Mesh(baseGeometry, baseMaterial);
+            base.position.y = -2;
+            base.receiveShadow = true;
+            group.add(base);
+            
+            // Superficie de césped
+            const grassGeometry = new THREE.CircleGeometry(12, 32); // Más grande
+            const grassMaterial = new THREE.MeshLambertMaterial({ color: 0x8BC34A });
+            const grass = new THREE.Mesh(grassGeometry, grassMaterial);
+            grass.rotation.x = -Math.PI / 2;
+            grass.receiveShadow = true;
+            group.add(grass);
+            
+            // Tablón de anuncios central
+            const boardGeometry = new THREE.BoxGeometry(4, 3, 0.2);
+            const boardMaterial = new THREE.MeshLambertMaterial({ color: 0x8D6E63 });
+            const board = new THREE.Mesh(boardGeometry, boardMaterial);
+            board.position.set(0, 1.5, 0);
+            board.castShadow = true;
+            group.add(board);
+            
+            // Superficie del tablón (colorida)
+            const notesGeometry = new THREE.PlaneGeometry(3.8, 2.8);
+            const notesMaterial = new THREE.MeshLambertMaterial({ color: 0xFFEB3B });
+            const notes = new THREE.Mesh(notesGeometry, notesMaterial);
+            notes.position.set(0, 1.5, 0.11);
+            group.add(notes);
+            
+            // Postes del tablón
+            const postGeometry = new THREE.CylinderGeometry(0.1, 0.1, 3, 8);
+            const postMaterial = new THREE.MeshLambertMaterial({ color: 0x5D4037 });
+            
+            const leftPost = new THREE.Mesh(postGeometry, postMaterial);
+            leftPost.position.set(-2.2, 1.5, 0);
+            group.add(leftPost);
+            
+            const rightPost = new THREE.Mesh(postGeometry, postMaterial);
+            rightPost.position.set(2.2, 1.5, 0);
+            group.add(rightPost);
+            
+            // Árboles decorativos
+            for (let i = 0; i < 6; i++) {
+                const angle = (i / 6) * Math.PI * 2;
+                const radius = 8 + Math.random() * 2;
+                const x = Math.cos(angle) * radius;
+                const z = Math.sin(angle) * radius;
+                
+                // Tronco
+                const trunkGeometry = new THREE.CylinderGeometry(0.2, 0.3, 2, 8);
+                const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0x8D6E63 });
+                const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+                trunk.position.set(x, 1, z);
+                trunk.castShadow = true;
+                group.add(trunk);
+                
+                // Copa
+                const foliageGeometry = new THREE.SphereGeometry(1, 8, 8);
+                const foliageMaterial = new THREE.MeshLambertMaterial({ color: 0x4CAF50 });
+                const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
+                foliage.position.set(x, 2.5, z);
+                foliage.castShadow = true;
+                group.add(foliage);
+            }
+            
+            group.position.set(35, 0, 0);
+            scene.add(group);
+            
+            // Agregar área caminable MÁS GRANDE
+            walkableAreas.push({ position: new THREE.Vector3(35, 0, 0), radius: 13 });
+        }
+        
+        // ISLA 3: Área de descanso con personas (imagen 3)
+        function createRestIsland() {
+            const group = new THREE.Group();
+            
+            // Base de la isla
+            const baseGeometry = new THREE.CylinderGeometry(10, 7, 4, 16); // Más grande
+            const baseMaterial = new THREE.MeshLambertMaterial({ color: 0xD2B48C });
+            const base = new THREE.Mesh(baseGeometry, baseMaterial);
+            base.position.y = -2;
+            base.receiveShadow = true;
+            group.add(base);
+            
+            // Superficie de césped
+            const grassGeometry = new THREE.CircleGeometry(10, 32); // Más grande
+            const grassMaterial = new THREE.MeshLambertMaterial({ color: 0x7CB342 });
+            const grass = new THREE.Mesh(grassGeometry, grassMaterial);
+            grass.rotation.x = -Math.PI / 2;
+            grass.receiveShadow = true;
+            group.add(grass);
+            
+            // Lago pequeño
+            const lakeGeometry = new THREE.CircleGeometry(3, 16);
+            const lakeMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0x4FC3F7,
+                roughness: 0.1,
+                metalness: 0.3
+            });
+            const lake = new THREE.Mesh(lakeGeometry, lakeMaterial);
+            lake.rotation.x = -Math.PI / 2;
+            lake.position.set(0, 0.05, 3);
+            group.add(lake);
+            
+            // Banca de madera
+            const benchGeometry = new THREE.BoxGeometry(2, 0.3, 0.6);
+            const benchMaterial = new THREE.MeshLambertMaterial({ color: 0x8D6E63 });
+            const bench = new THREE.Mesh(benchGeometry, benchMaterial);
+            bench.position.set(0, 0.15, -3);
+            bench.castShadow = true;
+            group.add(bench);
+            
+            // Respaldo de la banca
+            const backrestGeometry = new THREE.BoxGeometry(2, 0.8, 0.1);
+            const backrest = new THREE.Mesh(backrestGeometry, benchMaterial);
+            backrest.position.set(0, 0.55, -3.3);
+            group.add(backrest);
+            
+            // Figuras de personas (cubos simples)
+            const personMaterial1 = new THREE.MeshLambertMaterial({ color: 0x2196F3 });
+            const personMaterial2 = new THREE.MeshLambertMaterial({ color: 0xF44336 });
+            const personMaterial3 = new THREE.MeshLambertMaterial({ color: 0x4CAF50 });
+            
+            for (let i = 0; i < 3; i++) {
+                const personGeometry = new THREE.BoxGeometry(0.4, 0.8, 0.4);
+                const materials = [personMaterial1, personMaterial2, personMaterial3];
+                const person = new THREE.Mesh(personGeometry, materials[i]);
+                person.position.set(-0.6 + i * 0.6, 0.55, -3);
+                person.castShadow = true;
+                group.add(person);
+            }
+            
+            // Árboles alrededor
+            for (let i = 0; i < 4; i++) {
+                const angle = (i / 4) * Math.PI * 2;
+                const x = Math.cos(angle) * 6;
+                const z = Math.sin(angle) * 6;
+                
+                const trunkGeometry = new THREE.CylinderGeometry(0.2, 0.3, 2.5, 8);
+                const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0x795548 });
+                const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+                trunk.position.set(x, 1.25, z);
+                trunk.castShadow = true;
+                group.add(trunk);
+                
+                const foliageGeometry = new THREE.SphereGeometry(1.2, 8, 8);
+                const foliageMaterial = new THREE.MeshLambertMaterial({ color: 0x388E3C });
+                const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
+                foliage.position.set(x, 3, z);
+                foliage.castShadow = true;
+                group.add(foliage);
+            }
+            
+            group.position.set(-30, 0, 30);
+            scene.add(group);
+            
+            // Agregar área caminable MÁS GRANDE
+            walkableAreas.push({ position: new THREE.Vector3(-30, 0, 30), radius: 11 });
+        }
+        
+        // PUENTES conectores MEJORADOS
+        function createBridge(start, end, width = 2.5) { // Más anchos
+            const direction = new THREE.Vector3().subVectors(end, start);
+            const length = direction.length();
+            const center = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+            
+            // Estructura del puente
+            const bridgeGeometry = new THREE.BoxGeometry(width, 0.3, length);
+            const bridgeMaterial = new THREE.MeshLambertMaterial({ color: 0x8D6E63 });
+            const bridge = new THREE.Mesh(bridgeGeometry, bridgeMaterial);
+            bridge.position.copy(center);
+            bridge.lookAt(end);
+            bridge.castShadow = true;
+            bridge.receiveShadow = true;
+            scene.add(bridge);
+            
+            // Barandillas
+            for (let side of [-1, 1]) {
+                const railGeometry = new THREE.BoxGeometry(0.1, 1, length);
+                const railMaterial = new THREE.MeshLambertMaterial({ color: 0x5D4037 });
+                const rail = new THREE.Mesh(railGeometry, railMaterial);
+                rail.position.copy(center);
+                rail.position.y += 0.5;
+                rail.position.x += side * (width / 2);
+                rail.lookAt(end);
+                rail.castShadow = true;
+                scene.add(rail);
+            }
+            
+            // Agregar área caminable del puente con MÁS SEGMENTOS
+            const segments = Math.ceil(length / 1);
+            for (let i = 0; i <= segments; i++) {
+                const pos = new THREE.Vector3().lerpVectors(start, end, i / segments);
+                walkableAreas.push({ position: pos, radius: width + 0.5 }); // Radio más generoso
+            }
+        }
+        
+        // Crear todas las islas
+        createStadiumIsland();
+        createParkIsland();
+        createRestIsland();
+        
+        // Crear puentes entre islas
+        createBridge(
+            new THREE.Vector3(15, 0, 0),    // Estadio a Parque
+            new THREE.Vector3(22, 0, 0)
+        );
+        
+        createBridge(
+            new THREE.Vector3(-12, 0, 12),  // Estadio a Descanso
+            new THREE.Vector3(-18, 0, 18)
+        );
+        
+        createBridge(
+            new THREE.Vector3(25, 0, 10),   // Parque a Descanso
+            new THREE.Vector3(-18, 0, 20)
+        );
+        
+        // Nubes flotantes decorativas
+        function createClouds() {
+            for (let i = 0; i < 15; i++) {
+                const cloudGeometry = new THREE.SphereGeometry(
+                    2 + Math.random() * 3, 8, 8
+                );
+                const cloudMaterial = new THREE.MeshLambertMaterial({ 
+                    color: 0xFFFFFF, 
+                    transparent: true, 
+                    opacity: 0.7 
+                });
+                const cloud = new THREE.Mesh(cloudGeometry, cloudMaterial);
+                cloud.position.set(
+                    (Math.random() - 0.5) * 100,
+                    15 + Math.random() * 10,
+                    (Math.random() - 0.5) * 100
+                );
+                scene.add(cloud);
+            }
+        }
+        
+        createClouds();
+        
+        // Elementos flotantes geométricos (reducidos)
+        function createFloatingElements() {
+            for (let i = 0; i < 20; i++) {
+                const geometries = [
+                    new THREE.BoxGeometry(0.5, 0.5, 0.5),
+                    new THREE.SphereGeometry(0.3, 8, 8),
+                    new THREE.CylinderGeometry(0.2, 0.2, 0.6, 6),
+                    new THREE.OctahedronGeometry(0.4)
+                ];
+                
+                const geometry = geometries[Math.floor(Math.random() * geometries.length)];
+                const material = new THREE.MeshLambertMaterial({ 
+                    color: new THREE.Color().setHSL(Math.random(), 0.6, 0.7),
+                    transparent: true,
+                    opacity: 0.5
+                });
+                
+                const element = new THREE.Mesh(geometry, material);
+                element.position.set(
+                    (Math.random() - 0.5) * 80,
+                    8 + Math.random() * 15,
+                    (Math.random() - 0.5) * 80
+                );
+                
+                element.userData = {
+                    rotationSpeed: (Math.random() - 0.5) * 0.01,
+                    floatSpeed: (Math.random() - 0.5) * 0.005,
+                    originalY: element.position.y
+                };
+                
+                scene.add(element);
+            }
+        }
+        
+        createFloatingElements();
+        
+        // Posición inicial de la cámara EN EL ESTADIO
+        camera.position.set(0, 2, 5);
+        camera.lookAt(0, 0, 0);
+        lastValidPosition.copy(camera.position);
+        
+        // Animación
+        let time = 0;
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            time += 0.01;
+            
+            // Actualizar posición de cámara con colisiones
+            updateCameraPosition();
+            
+            // Animar elementos flotantes
+            scene.children.forEach(child => {
+                if (child.userData && child.userData.rotationSpeed !== undefined) {
+                    child.rotation.x += child.userData.rotationSpeed;
+                    child.rotation.y += child.userData.rotationSpeed;
+                    child.position.y = child.userData.originalY + Math.sin(time + child.position.x) * 1;
+                }
+            });
+            
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        
+        animate();
+        
+        // Responsive
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
